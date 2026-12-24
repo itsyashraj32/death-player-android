@@ -15,7 +15,7 @@ fun authMessage(kind:String,code:Int?):String = when {
     kind=="UnknownHostException" || kind=="ConnectException" || code==7 -> "Google sign-in needs a network connection."
     code==10 -> "Google rejected this app configuration (10). Check the Android OAuth client and signing certificate."
     kind=="SecurityException" -> "Android denied access to this account. Choose it again in the same phone profile."
-    kind=="AuthenticatorException" -> "The Google authenticator declined the request. Check app registration and test account access."
+    kind=="AuthenticatorException" -> "Google authenticator declined access. Verify the Android OAuth client, signing SHA-1 and test account. Retry with Connect or Sync."
     kind=="IOException" -> "Google did not return access. Check the connection and account permissions."
     else -> "Google authorization failed" + (code?.let{" ($it)"} ?: "") + ". Retry with the registered test account."
 }

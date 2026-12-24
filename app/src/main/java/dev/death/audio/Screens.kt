@@ -58,7 +58,7 @@ import kotlinx.coroutines.*
     }
 
 }
-@Composable fun Sources(allowed:Boolean,count:Int,scan:()->Unit,pick:()->Unit,filters:()->Unit,reload:()->Unit,unlink:(String)->Unit){
+@Composable fun Sources(allowed:Boolean,count:Int,scan:()->Unit,pick:()->Unit,filters:()->Unit,unlink:(String)->Unit){
     val c=LocalContext.current
     val scope=rememberCoroutineScope()
     var cache by remember { mutableStateOf(c.prefs().getBoolean("cache",true)) }
@@ -79,11 +79,11 @@ import kotlinx.coroutines.*
         Action(if(allowed)"Rescan device" else "Scan device",icon.PhoneAndroid,true,scan)
         Spacer(Modifier.height(10.dp))
         Action("Choose files",icon.FolderOpen,false,pick)
-        Text("Open the file picker’s side menu to select Drive if available. Long-press to select several tracks.",color=dim,
+        Text("For individual files, long-press to select several tracks. For a whole library, use Link Drive folder below.",color=dim,
             fontSize=14.sp,modifier=Modifier.padding(vertical=12.dp))
         Label(if(count==1)"1 FILE LINKED" else "$count FILES LINKED")
         Spacer(Modifier.height(25.dp))
-        DrivePanel(reload,unlink,pick)
+        DrivePanel(unlink,pick)
         Label("FILE CACHE")
         Row(verticalAlignment=Alignment.CenterVertically){
             Text("Keep recently played audio",Modifier.weight(1f),fontSize=17.sp)

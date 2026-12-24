@@ -84,13 +84,29 @@ class MainActivity:ComponentActivity(){
     var options by remember {mutableStateOf(ctx.filters())}
     var filtersOpen by remember {mutableStateOf(false)}
     var bindAttempt by remember {mutableIntStateOf(0)}
-    LaunchedEffect(refresh,allowed,options){
+    val folderRevision by FolderSync.revision.collectAsState()
+    val syncing by FolderSync.running.collectAsState()
+    val syncNote by FolderSync.message.collectAsState()
+    val owner=androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner){
+        val listener=androidx.lifecycle.LifecycleEventObserver { _,event ->
+            if(event==androidx.lifecycle.Lifecycle.Event.ON_START)scope.launch {
+                // Let the stored library draw first and any returning account picker finish.
+                delay(600)
+                FolderSync.refresh(ctx)
+            }
+        }
+        owner.lifecycle.addObserver(listener)
+        onDispose { owner.lifecycle.removeObserver(listener) }
+    }
+    LaunchedEffect(refresh,allowed,options,folderRevision){
         loading=true
         try{
             val local=withContext(Dispatchers.IO){runCatching {if(allowed)ctx.deviceTracks() else emptyList()}}
             if(local.isFailure)msg("Could not scan this device. Check music permissions.")
-            all=withContext(Dispatchers.IO){(local.getOrDefault(emptyList())+ctx.documents()+Drive.tracks(ctx))
-                .distinctBy {it.id}.sortedBy {it.name.lowercase()}}
+            all=withContext(Dispatchers.IO){
+                sortedLibrary(local.getOrDefault(emptyList())+ctx.documents()+Drive.tracks(ctx),Song::id,Song::name)
+            }
             if("Hi-Res FLAC" in options.formats && all.any{it.picked}){
                 val quick=withContext(Dispatchers.IO){ctx.filteredLibrary(all.filterNot{it.picked},options)}
                 songs=quick.first
@@ -220,7 +236,7 @@ class MainActivity:ComponentActivity(){
         Box(Modifier.weight(1f).fillMaxWidth()){
             when {
                 page==3 && !search->Sources(allowed,all.count{it.picked && !it.drive},{scan()},{choose()},
-                    {filtersOpen=true},{refresh++},{key->
+                    {filtersOpen=true},{key->
                         if(p!=null)for(i in p.mediaItemCount-1 downTo 0)
                             if(p.getMediaItemAt(i).mediaId.startsWith(key))p.removeMediaItem(i)
                     })
@@ -246,8 +262,13 @@ class MainActivity:ComponentActivity(){
                         Spacer(Modifier.weight(1f))
                         Label(if(loading)"…" else shown.size.toString())
                         Key(icon.Tune,"Music filters",if(options!=Filters())red else paper){filtersOpen=true}
+                        if(Drive.sources(ctx).length()>0)Key(icon.Refresh,"Refresh linked folders",if(syncing)red else paper){
+                            if(!syncing)scope.launch{FolderSync.refresh(ctx)}
+                        }
                         Key(icon.Add,"Choose files"){choose()}
                     }
+                    if(!search && (filter==4 || filter==2) && (syncing || syncNote.isNotEmpty()))
+                        Text(if(syncing)"Refreshing folders…" else syncNote,color=dim,fontSize=12.sp)
                     if(!search && options.formats.isNotEmpty())Text(options.formats.joinToString(" · "),fontSize=13.sp,color=dim,modifier=Modifier.clickable{filtersOpen=true})
                     if(!search && unreadable>0)Text("$unreadable FLAC headers unavailable",color=dim,fontSize=13.sp)
                     if(!search) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(21.dp)){

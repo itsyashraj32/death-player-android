@@ -28,18 +28,10 @@ object Drive {
     const val scope="https://www.googleapis.com/auth/drive.readonly"
     private const val base="https://www.googleapis.com/drive/v3/files"
     private val valid=Regex("[A-Za-z0-9_-]{8,180}")
+    private val fileKeys=ConcurrentHashMap<String,Map<String,String>>()
     private val tokens=ConcurrentHashMap<String,String>()
     private val types=setOf("MP3","M4A","AAC","WAV","FLAC","OGG","OGA","AIFF","ALAC")
     fun isAudio(name:String,mime:String)=(name.audioExt() in types || mime.startsWith("audio/")) && !ScanRules.automaticSkip(name,mime)
-    fun folder(value:String):String? {
-        val input=value.trim()
-        val id=if(valid.matches(input)) input else {
-            val u=Uri.parse(input)
-            if(u.scheme!="https" || u.host!="drive.google.com")return null
-            u.pathSegments.let {parts->parts.indexOf("folders").takeIf{it>=0}?.let { parts.getOrNull(it+1) }}
-        }
-        return id?.takeIf(valid::matches)
-    }
     fun sources(c:Context)=JSONObject(c.prefs().getString("driveLinks","{}")!!)
     private fun index(c:Context,key:String)=File(c.filesDir,"drive-$key.json")
     fun tracks(c:Context):List<Song> = buildList {
@@ -48,6 +40,7 @@ object Drive {
             val info=links.getJSONObject(key)
             val tree=info.optString("tree").takeIf{it.isNotBlank()}?.let(Uri::parse)
             val list=runCatching{JSONArray(index(c,key).readText())}.getOrNull() ?: continue
+            val resources=mutableMapOf<String,String>()
             for(i in 0 until list.length()){
                 val entry=list.getJSONObject(i)
                 val name=entry.getString("name")
@@ -57,9 +50,11 @@ object Drive {
                         0,true,entry.optString("path"),original=name,stamp=entry.optString("version"),treeTrack=true))
                     continue
                 }
+                if(entry.has("resourceKey"))resources[entry.getString("id")]=entry.getString("resourceKey")
                 val id="gdrive://"+key+"/"+entry.getString("id")+"?v="+Uri.encode(entry.optString("version"))
                 add(Song(id,name.substringBeforeLast('.'),"Google Drive",name.audioExt(),0,true,entry.optString("path"),false,original=name))
             }
+            fileKeys[key]=resources
         }
     }
     fun prefix(info:JSONObject,key:String):String {
@@ -76,13 +71,14 @@ object Drive {
         links.remove(key)
         c.prefs().edit().putString("driveLinks",links.toString()).apply()
         tokens.remove(key)
+        fileKeys.remove(key)
         index(c,key).delete()
         val cache=AudioCache.get(c)
         cache.keys.filter { it.startsWith(prefix) }.forEach(cache::removeResource)
     }
-    private fun connect(c:Context,key:String,email:String,url:String,range:String?=null):HttpsURLConnection{
+    private fun connect(c:Context,key:String,email:String,url:String,range:String?=null,resource:String?=null):HttpsURLConnection{
         repeat(2){ attempt->
-            val token=tokens[key] ?: DriveAuth.token(c,email,null).also{tokens[key]=it}
+            val token=tokens[key] ?: authorize(c,email,null).also{tokens[key]=it}
             val link=URL(url).openConnection() as HttpsURLConnection
             try{
                 link.instanceFollowRedirects=false
@@ -90,6 +86,7 @@ object Drive {
                 link.readTimeout=20000
                 link.setRequestProperty("Authorization","Bearer $token")
                 link.setRequestProperty("Accept-Encoding","identity")
+                if(resource!=null)link.setRequestProperty("X-Goog-Drive-Resource-Keys",resource)
                 if(range!=null)link.setRequestProperty("Range",range)
                 val code=link.responseCode
                 if(code==200 || code==206)return link
@@ -101,36 +98,45 @@ object Drive {
         }
         throw DriveFailure(401)
     }
-    suspend fun sync(activity:Activity,email:String,folder:String,approved:String?):Int {
-        require(valid.matches(folder))
-        val c=activity.applicationContext
-        val key=java.util.UUID.nameUUIDFromBytes((email+"|"+folder).toByteArray()).toString()
-        tokens[key]=approved ?: try { DriveAuth.token(c,email,activity) }
+    private fun authorize(c:Context,email:String,activity:Activity?):String =
+        try { DriveAuth.token(c,email,activity) }
         catch(e:NeedsConsent){throw e}
         catch(e:CancellationException){throw e}
         catch(e:Exception){throw AuthFailure(e)}
-        val items=JSONArray()
-        val todo=ArrayDeque<Pair<String,String>>()
-        val visited=mutableSetOf<String>()
-        val root=connect(c,key,email,"$base/$folder?fields=name,mimeType&supportsAllDrives=true")
+
+    fun resource(id:String,value:String):String? =
+        if(valid.matches(id) && value.matches(Regex("[A-Za-z0-9_-]{1,256}"))) "$id/$value" else null
+
+    suspend fun sync(c:Context,email:String,link:FolderLink,activity:Activity?=null,approved:String?=null):Int {
+        val folder=link.id
+        require(valid.matches(folder))
+        val key=java.util.UUID.nameUUIDFromBytes((email+"|"+folder).toByteArray()).toString()
+        if(approved!=null)tokens[key]=approved
+        else if(activity!=null || !tokens.containsKey(key))tokens[key]=authorize(c,email,activity)
+        val items=FolderListing<JSONObject>()
+        val todo=ArrayDeque<Triple<String,String,String>>()
+        val root=connect(c,key,email,"$base/$folder?fields=name,mimeType,resourceKey&supportsAllDrives=true",resource=resource(folder,link.resourceKey))
         val metadata=try{JSONObject(root.inputStream.bufferedReader().use{it.readText()})}finally{root.disconnect()}
         if(metadata.getString("mimeType")!="application/vnd.google-apps.folder")throw DriveFailure(404)
-        todo.add(folder to (metadata.getString("name")+"/"))
+        val nameOfFolder=metadata.getString("name")
+        val rootKey=metadata.optString("resourceKey").ifBlank{link.resourceKey}
+        todo.add(Triple(folder,nameOfFolder+"/",rootKey))
         while(todo.isNotEmpty()){
-            val (parent,path)=todo.removeFirst()
-            if(!visited.add(parent))continue
+            val (parent,path,parentKey)=todo.removeFirst()
+            if(!items.visit(parent))continue
             require(valid.matches(parent))
             var page=""
             do{
                 currentCoroutineContext().ensureActive()
+                items.page(parent,page)
                 val query=Uri.parse(base).buildUpon()
                     .appendQueryParameter("q","'$parent' in parents and trashed = false")
-                    .appendQueryParameter("fields","nextPageToken,incompleteSearch,files(id,name,mimeType,version)")
+                    .appendQueryParameter("fields","nextPageToken,incompleteSearch,files(id,name,mimeType,version,resourceKey)")
                     .appendQueryParameter("pageSize","1000")
                     .appendQueryParameter("supportsAllDrives","true")
                     .appendQueryParameter("includeItemsFromAllDrives","true")
                 if(page.isNotEmpty())query.appendQueryParameter("pageToken",page)
-                val conn=connect(c,key,email,query.build().toString())
+                val conn=connect(c,key,email,query.build().toString(),resource=resource(parent,parentKey))
                 val result=try{ JSONObject(conn.inputStream.bufferedReader().use {it.readText()}) }finally{conn.disconnect()}
                 if(result.optBoolean("incompleteSearch"))throw IOException("Incomplete Drive listing")
                 val files=result.getJSONArray("files")
@@ -138,18 +144,19 @@ object Drive {
                     val f=files.getJSONObject(i)
                     val name=f.getString("name")
                     val mime=f.getString("mimeType")
-                    if(mime=="application/vnd.google-apps.folder") todo.add(f.getString("id") to (path+name+"/"))
+                    if(mime=="application/vnd.google-apps.folder") todo.add(Triple(f.getString("id"),path+name+"/",f.optString("resourceKey")))
                     else if(isAudio(name,mime))
-                        items.put(f.put("path",path))
+                        items.add(f.getString("id"),f.put("path",path))
                 }
                 page=result.optString("nextPageToken","")
             }while(page.isNotBlank())
         }
         currentCoroutineContext().ensureActive()
-        val links=sources(c)
-        if(items.length()==0 && !links.has(key)){tokens.remove(key);return 0}
-        saveIndex(c,key,JSONObject().put("email",email).put("folder",folder),items)
-        return items.length()
+        val listing=JSONArray(items.values())
+        val info=JSONObject().put("email",email).put("folder",folder).put("name",nameOfFolder)
+            .put("url",FolderLink(folder,rootKey).url)
+        saveIndex(c,key,info,listing)
+        return listing.length()
     }
     fun saveIndex(c:Context,key:String,info:JSONObject,items:JSONArray){
         val temp=File.createTempFile("listing",".tmp",c.filesDir)
@@ -157,7 +164,7 @@ object Drive {
             temp.writeText(items.toString())
             if(!temp.renameTo(index(c,key)))throw IOException("Index save failed")
         }finally{temp.delete()}
-        val links=sources(c).put(key,info.put("count",items.length()))
+        val links=sources(c).put(key,info.put("count",items.length()).put("updated",System.currentTimeMillis()))
         c.prefs().edit().putString("driveLinks",links.toString()).apply()
     }
     fun media(c:Context,uri:Uri,offset:Long,length:Long):HttpsURLConnection{
@@ -165,7 +172,8 @@ object Drive {
         val id=uri.lastPathSegment?.takeIf(valid::matches) ?: throw IOException("Invalid file")
         val email=sources(c).optJSONObject(key)?.getString("email") ?: throw IOException("Link removed")
         val end=if(length>0) (offset+length-1).toString() else ""
-        val link=connect(c,key,email,"$base/$id?alt=media&supportsAllDrives=true","bytes=$offset-$end")
+        val resourceKey=resource(id,fileKeys[key]?.get(id).orEmpty())
+        val link=connect(c,key,email,"$base/$id?alt=media&supportsAllDrives=true","bytes=$offset-$end",resourceKey)
         if(offset>0 && (link.responseCode!=206 || !link.getHeaderField("Content-Range").orEmpty().startsWith("bytes $offset-"))){
             link.disconnect()
             throw IOException("Drive did not return the requested range")

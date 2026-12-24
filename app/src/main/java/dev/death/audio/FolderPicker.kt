@@ -17,7 +17,8 @@ suspend fun indexPickedFolder(ctx:Context,tree:Uri):Int {
     val resolver=ctx.contentResolver
     val key=java.util.UUID.nameUUIDFromBytes(tree.toString().toByteArray()).toString()
     val existed=Drive.sources(ctx).has(key)
-    resolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if(!resolver.persistedUriPermissions.any{it.uri==tree && it.isReadPermission})
+        resolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION)
     var keep=existed
     try {
         val root=Docs.getTreeDocumentId(tree)
@@ -25,30 +26,29 @@ suspend fun indexPickedFolder(ctx:Context,tree:Uri):Int {
             ?.use{if(it.moveToFirst())it.getString(0) else null} ?: "Selected folder"
         val cols=arrayOf(Doc.COLUMN_DOCUMENT_ID,Doc.COLUMN_DISPLAY_NAME,Doc.COLUMN_MIME_TYPE,Doc.COLUMN_LAST_MODIFIED)
         val queue=ArrayDeque<Pair<String,String>>()
-        val seen=hashSetOf<String>()
-        val tracks=JSONArray()
+        val listing=FolderListing<JSONObject>()
         queue.add(root to "$name/")
         while(queue.isNotEmpty()){
             currentCoroutineContext().ensureActive()
             val (folder,path)=queue.removeFirst()
-            if(!seen.add(folder))continue
+            if(!listing.visit(folder))continue
             val uri=Docs.buildChildDocumentsUriUsingTree(tree,folder)
             val cursor=resolver.query(uri,cols,null,null,null) ?: throw IOException("Folder unavailable")
             cursor.use {
-                if(it.extras.getBoolean(Docs.EXTRA_LOADING))throw IOException("Folder loading")
+                if(it.extras.containsKey(Docs.EXTRA_ERROR) || it.extras.getBoolean(Docs.EXTRA_LOADING))throw IOException("Folder loading")
                 while(it.moveToNext()){
                     currentCoroutineContext().ensureActive()
                     val id=it.getString(0) ?: continue
                     val file=it.getString(1) ?: continue
                     val mime=it.getString(2).orEmpty()
                     if(mime==Doc.MIME_TYPE_DIR)queue.add(id to (path+file+"/"))
-                    else if(Drive.isAudio(file,mime))tracks.put(JSONObject().put("id",id).put("name",file)
+                    else if(Drive.isAudio(file,mime))listing.add(id,JSONObject().put("id",id).put("name",file)
                         .put("path",path).put("version",it.getString(3).orEmpty()))
                 }
             }
         }
         currentCoroutineContext().ensureActive()
-        if(tracks.length()==0 && !existed)return 0
+        val tracks=JSONArray(listing.values())
         val label=if(tree.authority.orEmpty().contains("google.android.apps.docs"))"Google Drive" else "Android folder"
         val info=JSONObject().put("tree",tree.toString()).put("folder",name).put("email",label)
         Drive.saveIndex(ctx,key,info,tracks)
