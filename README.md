@@ -4,15 +4,31 @@
 
 A single FLAC in my library takes up 50–70 MB. I wanted to keep my favourite albums on my phone and play the rest from Drive without converting everything first. That's why I built DEATH PLAYER. Bring your own files, change the design, or build your own player from this one.
 
-[**Get the Android preview · v0.3.1**](https://github.com/itsyashraj32/death-player-android/releases/tag/v0.3.1) · [Google Drive setup](#google-drive) · [Build from source](#build-from-source) · [MIT license](LICENSE)
+[**Download the Android preview · v0.3.2**](https://github.com/itsyashraj32/death-player-android/releases/tag/v0.3.2) · [Google Drive setup](#google-drive) · [Build from source](#build-from-source) · [MIT license](LICENSE)
 
 | Home | Playing | Collection | Menu |
 |:---:|:---:|:---:|:---:|
 | ![Home with recent albums](docs/screens/home.png) | ![Playing a local FLAC with embedded cover art](docs/screens/playing.png) | ![Collection combining phone and Drive tracks](docs/screens/collection.png) | ![Menu with appearance and source controls](docs/screens/menu.png) |
 
+## Folder sync preview · 0.3.2
+
+**Direct Google Drive sign-in is limited to approved testers.** Everyone can use local playback and **Menu → Choose files** with Android's Drive provider where available. You can keep your music private. The preview uses the same signing certificate as 0.3.1, so install it over that version to retain your library.
+
+In a phone test, an approved account linked a private Drive folder, indexed 21 tracks and synced again. FLAC playback worked with some buffering. The player streams the original file without a lower-bitrate fallback. Try replaying a track with caching enabled or compare it with a local copy if you hear pauses.
+
+### For approved Drive testers
+
+Google may ask you to renew access after seven days in [Testing mode](https://support.google.com/cloud/answer/15549945). The app requests read access across Drive. It indexes the folder you choose. Review the request before granting access.
+
+1. Go to **Menu → Link Drive folder**. Paste a folder URL and select **Choose account**. Keep the folder private. If authorization fails, the last attempted link stays under **Saved link · Not connected**. Choose **Connect** to retry or **Forget link** to remove it. The app saves the folder ID and any required resource key, discarding other URL parameters. Keep screenshots of folder links private.
+2. After access succeeds, **Menu** shows the folder, account, link, track count and last refresh. Empty folders stay linked. **Sync** lets you retry a single folder and renew consent when needed. **Remove** unlinks it locally.
+3. Upload a track to that folder or a subfolder. Reopen the app or tap **Refresh** in **Collection**. Directly linked music appears under **Drive** and **All**. Android folder selections appear under **Files**, and also **Drive** if recognised as Google Drive. Check your music filters if a format appears to be missing.
+4. Refresh scans folder listings, including multiple pages, and sorts by title ignoring case. New, renamed and removed entries are reflected after a successful scan. A failed scan retains the previous list. Foreground refresh does not ask for account access, continuously poll Drive or rebuild the active playback queue. Tap a song to start a new queue. Hi-Res filtering may also read audio headers.
+5. **Choose files** still grants access only to the selected files. Existing file selections cannot grant the app access to their parent folders. Folder access needs a one-time link even if some songs were already selected.
+
 ## Play your first track
 
-1. On **Android 9 or newer**, download `DEATH-Player-0.3.1.apk` from the release. This is a test-signed preview. Compare the download with `SHA256SUMS.txt` before installing. On macOS, run `shasum -a 256 DEATH-Player-0.3.1.apk`.
+1. On **Android 9 or newer**, download `DEATH-Player-0.3.2.apk` from the release. This is a test-signed preview. Compare the download with `SHA256SUMS.txt` before installing. On macOS, run `shasum -a 256 DEATH-Player-0.3.2.apk`.
 2. Open the APK. If Android asks, allow installation for the app opening this file, then turn that permission back off after installation. No USB debugging is needed.
 3. Enter a display name or continue as a guest. The heading inside the app reads **DEATH PLAYS**.
 4. Open **Menu → Rescan device** to grant music access and find tracks. To select individual files without a full scan, use **Menu → Choose files**.
@@ -27,7 +43,7 @@ A single FLAC in my library takes up 50–70 MB. I wanted to keep my favourite a
 
 ## Google Drive
 
-**Start with Choose files.** This route worked in phone testing. Pasting a folder link uses a separate Google sign-in flow that needs developer setup. Making the folder public does not fix a sign-in error.
+**Start with Choose files.** This route worked in phone testing. Pasting a folder link uses a separate Google sign-in flow that needs a registered client and an approved test account. Making the folder public does not fix a sign-in error.
 
 ### Play from a private folder
 
@@ -85,7 +101,7 @@ Select **MP3, M4A, AAC, FLAC, Hi-Res FLAC, WAV, OGG or Other** and tap **Apply**
 
 ## Build from source
 
-Open the **DeathPlayer** directory (the one containing settings.gradle) in Android Studio. Allow Gradle sync with the embedded JDK and SDK Platform 35, then run **app** on an emulator or test phone. From a terminal with the Android SDK configured, use `./gradlew :app:assembleDebug`. This project uses AGP 9.1.1 with built-in Kotlin, the Compose compiler plugin 2.2.10 and Gradle 9.3.1. Local music and the Android document picker work without cloud configuration. Direct Drive access requires the OAuth setup below.
+Open the **DeathPlayer** directory (the one containing settings.gradle) in Android Studio. Allow Gradle sync with the embedded JDK and SDK Platform 35, then run **app** on an emulator or test phone. From a terminal with the Android SDK configured, use `sh gradlew :app:assembleDebug`. This project uses AGP 9.1.1 with built-in Kotlin, the Compose compiler plugin 2.2.10 and Gradle 9.3.1. Local music and the Android document picker work without cloud configuration. Direct Drive access requires the OAuth setup below.
 
 The accompanying test APK was compiled with the Kotlin compiler and Android SDK tools directly. The Gradle build has not been independently verified. The preview APK and Gradle build use different Drive authorization implementations. Its local test signing certificate differs from Android Studio's default debug certificate. If changing signing keys, remove the preview first or use a different debug application ID. Uninstalling will clear the preview's favourites and file links.
 
@@ -99,11 +115,11 @@ On Windows use `gradlew.bat :app:assembleDebug`. The output is `app/build/output
 
 ### Configure direct Drive access
 
-For direct folder access use a Google Cloud project you control. The project does not contain registered Google credentials. The source uses Google Identity AuthorizationClient. The SDK-only preview APK uses Android AccountManager with the system Google authenticator because the Google Identity dependency was unavailable offline. Some devices or accounts may decline this flow even after registration. Direct sign-in and streaming need testing. Prefer the Android Studio build for Identity testing.
+For direct folder access use a Google Cloud project you control. The project does not contain registered Google credentials. The source uses Google Identity AuthorizationClient. The SDK-only preview APK uses Android AccountManager with the system Google authenticator because the Google Identity dependency was unavailable offline. Some devices or accounts may decline this flow even after registration. Direct sign-in was tested on the preview APK with an authorised tester. The Gradle authorization path still needs device testing. Prefer the Android Studio build for Identity testing.
 
 1. Open [Google Cloud](https://console.cloud.google.com/), choose a project and enable the Google Drive API.
 2. Configure Google Auth Platform branding, audience and data access. For an external app in Testing add your Google address under Test users. Request only the restricted scope `https://www.googleapis.com/auth/drive.readonly`. This permits reading all accessible files in the account even though this player indexes only the folder you select. Consider a dedicated test account. Public distribution may require Google verification.
-3. Create an Android OAuth client with package `dev.death.audio` and the SHA-1 of the certificate for the installed build. For this preview APK use `B0:54:1E:A4:80:18:CA:5F:6F:74:CD:7E:23:93:60:11:D1:5C:AB:F7`. For a Gradle build run `./gradlew :app:signingReport` and register the debug variant separately. Keep private keys and secrets out of the app.
+3. Create an Android OAuth client with package `dev.death.audio` and the SHA-1 of the certificate for the installed build. For this preview APK use `B0:54:1E:A4:80:18:CA:5F:6F:74:CD:7E:23:93:60:11:D1:5C:AB:F7`. For a Gradle build run `sh gradlew :app:signingReport` and register the debug variant separately. Keep private keys and secrets out of the app.
 4. Menu → Link Drive folder → paste a private Drive folder URL or ID → Choose account. Select the test Google account and review consent. Repeat to link another account or folder. Use Sync to refresh. Verify the Drive tab, seek and restart. Keep your folder private.
 5. Remove unlinks the local index and clears its playback cache. To revoke the account grant, visit [Google Account connections](https://myaccount.google.com/connections). Files stay on Drive.
 
@@ -113,7 +129,7 @@ See [Android authorization](https://developer.android.com/identity/authorization
 
 ## Testing and contributions
 
-Run `sh checks/run.sh` with a JDK and Kotlin CLI on PATH, or set `KOTLINC` to the compiler executable. The 48 checks cover scan rules, format filtering, Drive messages and cache labels using synthetic data. They do not test audio output or real Google sign-in.
+Run `sh checks/run.sh` with a JDK and Kotlin CLI on PATH, or set `KOTLINC` to the compiler executable. The 72 checks cover folder URLs, pagination, sorting, failure isolation, cancellation, scan rules, format filtering, Drive messages and cache labels using synthetic data. They do not test audio output or real Google sign-in.
 
 <details>
 <summary>Phone and emulator test checklist</summary>
