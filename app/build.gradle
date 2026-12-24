@@ -8,8 +8,8 @@ android {
         applicationId 'dev.death.audio'
         minSdk 28
         targetSdk 35
-        versionCode 6
-        versionName '0.3.1'
+        versionCode 7
+        versionName "0.3.2"
     }
     buildFeatures { compose true }
     compileOptions {
@@ -18,6 +18,7 @@ android {
     }
 }
 dependencies {
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
     implementation "com.google.android.gms:play-services-auth:22.0.0"
     implementation 'androidx.activity:activity-compose:1.9.3'
     implementation 'androidx.compose.material3:material3:1.3.1'
